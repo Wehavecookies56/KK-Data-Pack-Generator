@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="es">
+	<head>
+		<meta charset="UTF-8">
+		<title>Kingdom Keys Barebones Datapack Builder</title>
+
+		<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+		<style>
+
+			:root {
+				--bg: #0f1117;
+				--surface: #161b22;
+				--surface-hover: #1f2630;
+				--border: #30363d;
+				--text: #e6edf3;
+				--text-secondary: #8b949e;
+				--accent: #58a6ff;
+				--accent-hover: #79c0ff;
+				--success: #3fb950;
+			}
+
+			* {
+				box-sizing: border-box;
+			}
+
+			body {
+				margin: 0;
+				padding: 30px;
+				background: var(--bg);
+				color: var(--text);
+				font-family:
+					Inter,
+					Segoe UI,
+					Roboto,
+					sans-serif;
+			}
+
+			h1 {
+				margin-top: 0;
+				margin-bottom: 25px;
+				font-size: 2rem;
+				font-weight: 700;
+			}
+
+			button {
+				border: none;
+				border-radius: 10px;
+				padding: 12px 18px;
+				background: var(--accent);
+				color: white;
+				font-size: 14px;
+				font-weight: 600;
+				cursor: pointer;
+				transition: .15s;
+			}
+
+			button:hover {
+				background: var(--accent-hover);
+				transform: translateY(-1px);
+			}
+
+			button:disabled {
+				opacity: .5;
+				cursor: not-allowed;
+				transform: none;
+			}
+
+			hr {
+				border: none;
+				height: 1px;
+				background: var(--border);
+				margin: 20px 0;
+			}
+
+			#tree {
+				background: var(--surface);
+				border: 1px solid var(--border);
+				border-radius: 14px;
+				padding: 15px;
+				max-height: 75vh;
+				overflow-y: auto;
+			}
+
+			.folder {
+				margin-left: 18px;
+			}
+
+			.folder > div:first-child {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+
+				padding: 5px 8px;
+				border-radius: 8px;
+
+				transition: .15s;
+			}
+
+			.folder > div:first-child:hover {
+				background: var(--surface-hover);
+			}
+
+			.children {
+				display: none;
+				margin-left: 20px;
+				border-left: 1px solid var(--border);
+				padding-left: 12px;
+			}
+
+			.folder.open > .children {
+				display: block;
+			}
+
+			.toggle {
+				width: 18px;
+				text-align: center;
+				cursor: pointer;
+				color: var(--accent);
+				font-weight: bold;
+			}
+
+			.file {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+
+				padding: 4px 8px;
+				margin: 2px 0;
+
+				border-radius: 8px;
+
+				transition: .15s;
+			}
+
+			.file:hover {
+				background: var(--surface-hover);
+			}
+
+			.file span {
+				color: var(--text-secondary);
+				font-size: 14px;
+			}
+
+			input[type="checkbox"] {
+				cursor: pointer;
+				width: 16px;
+				height: 16px;
+			}
+
+			#status {
+				margin-top: 20px;
+
+				background: var(--surface);
+				border: 1px solid var(--border);
+
+				border-radius: 12px;
+
+				padding: 12px;
+
+				white-space: pre-wrap;
+
+				color: var(--success);
+
+				font-family: Consolas, monospace;
+				font-size: 13px;
+			}
+
+			::-webkit-scrollbar {
+				width: 10px;
+			}
+
+			::-webkit-scrollbar-track {
+				background: transparent;
+			}
+
+			::-webkit-scrollbar-thumb {
+				background: #444;
+				border-radius: 10px;
+			}
+
+			::-webkit-scrollbar-thumb:hover {
+				background: #666;
+			}
+
+		</style>
+	</head>
+	
+	<body>
+		<h1>Kingdom Keys Datapack Downloader</h1>
+		<p class="subtitle">Generate datapacks downloading only the specified data from Kingdom Keys.</p>
+
+		<button id="loadBtn">Load datapack tree</button>
+		<button id="buildBtn" disabled>Download datapack</button>
+
+		<hr>
+
+		<div id="tree"></div>
+		<div id="status"></div>
+
+		<script>
+			const OWNER = "Wehavecookies56";
+			const REPO = "Kingdom-Keys";
+			const BRANCH = "1.21.1";
+
+			const ROOTS = [
+				"src/main/resources/data/kingdomkeys",
+				"src/generated/resources/data/kingdomkeys"
+			];
+
+			const treeContainer = document.getElementById("tree");
+
+			const status = document.getElementById("status");
+
+			let gitTree = [];
+
+			function setStatus(txt){
+				status.textContent = txt;
+			}
+
+			async function fetchRepositoryTree(){
+				setStatus("Gathering information...");
+
+				const branch = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/branches/${BRANCH}`).then(r=>r.json());
+
+				const sha = branch.commit.commit.tree.sha;
+
+				const tree = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/git/trees/${sha}?recursive=1`).then(r=>r.json());
+
+				return tree.tree;
+			}
+
+			function createNode(){
+				return {
+					folders:{}, files:[]
+				};
+			}
+
+			function buildVirtualTree(){
+				const root = createNode();
+
+				for(const entry of gitTree){
+					if(entry.type !== "blob")
+						continue;
+
+					let valid = false;
+					let relative = "";
+
+					for(const base of ROOTS){
+						if(entry.path.startsWith(base + "/")){
+							valid = true;
+							relative = entry.path.substring(base.length + 1);
+							break;
+						}
+					}
+
+					if(!valid)
+						continue;
+
+					const parts = relative.split("/");
+
+					let current = root;
+
+					for(let i=0;i<parts.length;i++){
+						const part = parts[i];
+						const isLast = i === parts.length - 1;
+
+						if(isLast){
+							current.files.push({
+								name:part,
+								path:entry.path
+							});
+
+						}else{
+							if(!current.folders[part]){
+								current.folders[part] = createNode();
+							}
+							current = current.folders[part];
+						}
+					}
+				}
+
+				return root;
+			}
+
+			function createFolderElement(name, node){
+				const wrapper = document.createElement("div");
+				wrapper.className = "folder";
+
+				const header = document.createElement("div");
+				const toggle = document.createElement("span");
+
+				toggle.textContent = "▶";
+				toggle.className = "toggle";
+
+				const checkbox = document.createElement("input");
+
+				checkbox.type = "checkbox";
+
+				const label = document.createElement("span");
+
+				label.textContent = " " + name;
+
+				header.appendChild(toggle);
+				header.appendChild(checkbox);
+				header.appendChild(label);
+
+				wrapper.appendChild(header);
+
+				const children = document.createElement("div");
+
+				children.className = "children";
+
+				wrapper.appendChild(children);
+
+				toggle.onclick = ()=>{
+					wrapper.classList.toggle("open");
+					toggle.textContent = wrapper.classList.contains("open") ? "▼" : "▶";
+				};
+
+				checkbox.addEventListener("change",()=>{
+						children.querySelectorAll("input[type=checkbox]").forEach(cb=>{cb.checked = checkbox.checked;});
+						updateBuildButton();
+					}
+				);
+				
+
+				Object.entries(node.folders).sort()
+				.forEach(
+					([folderName,folderNode])=>{
+						children.appendChild(
+							createFolderElement(folderName,folderNode)
+						);
+					}
+				);
+
+				node.files.sort((a,b)=>a.name.localeCompare(b.name))
+				.forEach(file=>{
+					const div = document.createElement("div");
+
+					div.className = "file";
+
+					const cb = document.createElement("input");
+					cb.type = "checkbox";
+					cb.dataset.file = file.path;
+					cb.addEventListener("change", updateBuildButton);
+
+					const text = document.createElement("span");
+
+					text.textContent = " " + file.name;
+
+					div.appendChild(cb);
+					div.appendChild(text);
+
+					children.appendChild(div);
+				});
+
+				return wrapper;
+			}
+
+			function renderTree(){
+				treeContainer.innerHTML = "";
+				const virtualTree = buildVirtualTree();
+
+				Object.entries(virtualTree.folders).sort()
+				.forEach(
+					([name,node])=>{
+						treeContainer.appendChild(
+							createFolderElement(
+								name,
+								node
+							)
+						);
+					}
+				);
+			}
+
+			function updateBuildButton() {
+				const hasSelection = document.querySelector("input[data-file]:checked") !== null;
+				document.getElementById("buildBtn").disabled = !hasSelection;
+			}
+
+			async function downloadFile(path){
+				const url = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${path}`;
+
+				const response = await fetch(url);
+				return await response.text();
+			}
+
+			async function buildDatapack() {
+				const selected =document.querySelectorAll("input[data-file]:checked");
+
+				if (selected.length === 0) {
+					alert("Select something first");
+					return;
+				}
+
+				const zip = new JSZip();
+
+				zip.file("pack.mcmeta", JSON.stringify({
+						pack: {
+							pack_format: 34,
+							description: "Autogenerated Kingdom Keys datapack"
+						}
+					}, null, 2));
+
+				let current = 0;
+
+				for (const checkbox of selected) {
+					current++;
+					const path = checkbox.dataset.file;
+
+					setStatus(`Downloading ${current}/${selected.length}\n${path}`);
+					const content = await downloadFile(path);
+					let relative = path.replace("src/main/resources/data/","data/").replace("src/generated/resources/data/", "data/");
+
+					zip.file(relative, content);
+				}
+
+				setStatus("Compressing...");
+
+				const blob = await zip.generateAsync({
+						type: "blob"
+					});
+
+				const a = document.createElement("a");
+
+				a.href = URL.createObjectURL(blob);
+
+				a.download = "KingdomKeysBarebones.zip";
+				a.click();
+
+				setStatus("Completado.");
+			}
+
+			document.getElementById("loadBtn").onclick = async ()=>{
+				try{
+					gitTree = await fetchRepositoryTree();
+					renderTree();
+					
+					updateBuildButton();
+					setStatus("Loaded data tree.");
+				}catch(err){
+					console.error(err);
+					setStatus(err.message);
+				}
+			};
+
+			document.getElementById("buildBtn").onclick = buildDatapack;
+			updateBuildButton();
+		</script>
+	</body>
+</html>
